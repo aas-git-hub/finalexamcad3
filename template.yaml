@@ -1,0 +1,158 @@
+# Question-03
+# You are a Cloud Engineer tasked with deploying AWS resources using AWS CloudFormation. Your CloudFormation template must create the following AWS services:
+# IAM Role with necessary permissions
+# IAM Policy to allow required actions
+# AWS Step Function to orchestrate a workflow
+# AWS Glue Job to process data
+# SQS Queue to handle messages
+# SNS Topic to send notifications
+# Use AWS CloudFormation to deploy resources
+# ✅ Create an IAM Role with a policy that allows Glue, Step Functions, SQS, and SNS access
+# ✅ Create an AWS Glue Job for data processing
+# ✅ Set up an SQS Queue for message processing
+# ✅ Create an SNS Topic for notifications
+# ✅ Deploy an AWS Step Function with Steps: 
+# Step-1: Start
+# Step-2: to trigger a Glue Job
+# Step-3: to trigger a SQS Queue
+# Step-4: to trigger a SNS Topic
+# Step-5: Stop
+# Note: Create a GitHub Project and Push your code in your github project and take screenshot for answers.
+
+AWSTemplateFormatVersion: '2010-09-09'
+Description: CloudFormation template to deploy IAM Role, Glue Job, SQS Queue, SNS Topic, and Step Function workflow.
+
+Resources:
+  GlueServiceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - glue.amazonaws.com
+                - states.amazonaws.com
+                - sqs.amazonaws.com
+                - sns.amazonaws.com
+            Action:
+              - 'sts:AssumeRole'
+      Path: /
+      Policies:
+        - PolicyName: GlueStepFunctionsSQSSNSPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - glue:StartJobRun
+                  - glue:GetJobRun
+                Resource: '*'
+              - Effect: Allow
+                Action:
+                  - states:StartExecution
+                Resource: '*'
+              - Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                  - sqs:ReceiveMessage
+                  - sqs:DeleteMessage
+                  - sqs:GetQueueAttributes
+                Resource: '*'
+              - Effect: Allow
+                Action:
+                  - sns:Publish
+                Resource: '*'
+
+  MyGlueJob:
+    Type: AWS::Glue::Job
+    Properties:
+      Name: ExampleGlueJob
+      Role: !GetAtt GlueServiceRole.Arn
+      Command:
+        Name: glueetl
+        ScriptLocation: s3://my-glue-scripts/examcad-glue-script.py
+        PythonVersion: "3"
+      GlueVersion: "3.0"
+      NumberOfWorkers: 2
+      WorkerType: G.1X
+
+  MySQSQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: ExampleSQSQueue
+
+  MySNSTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: ExampleSNSTopic
+      TopicName: ExampleSNSTopic
+
+  MyStepFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: states.amazonaws.com
+            Action: sts:AssumeRole
+      Path: /
+      Policies:
+        - PolicyName: StepFunctionExecutionPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - glue:StartJobRun
+                  - sqs:SendMessage
+                  - sns:Publish
+                Resource: '*'
+
+  MyStateMachine:
+    Type: AWS::StepFunctions::StateMachine
+    Properties:
+      RoleArn: !GetAtt MyStepFunctionRole.Arn
+      DefinitionString: !Sub |
+        {
+          "Comment": "Step Function to orchestrate Glue, SQS, and SNS",
+          "StartAt": "Step-1: Start",
+          "States": {
+            "Step-1: Start": {
+              "Type": "Pass",
+              "Next": "Step-2: Trigger Glue Job"
+            },
+            "Step-2: Trigger Glue Job": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::glue:startJobRun.sync",
+              "Parameters": {
+                "JobName": "${MyGlueJob}"
+              },
+              "Next": "Step-3: Trigger SQS Queue"
+            },
+            "Step-3: Trigger SQS Queue": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::sqs:sendMessage",
+              "Parameters": {
+                "QueueUrl": {"Ref": "MySQSQueue"},
+                "MessageBody": "Message from Step Function after Glue Job"
+              },
+              "Next": "Step-4: Trigger SNS Topic"
+            },
+            "Step-4: Trigger SNS Topic": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::sns:publish",
+              "Parameters": {
+                "TopicArn": {"Ref": "MySNSTopic"},
+                "Message": "Notification from Step Function after SQS message"
+              },
+              "Next": "Step-5: Stop"
+            },
+            "Step-5: Stop": {
+              "Type": "Succeed"
+            }
+          }
+        }
